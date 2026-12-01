@@ -1,0 +1,35 @@
+name: Deploy Backend to Windows VM
+
+on:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create environment files from secrets
+        run: |
+          cat << 'EOF' > docker/.env
+          DB_NAME=${{ secrets.DB_NAME }}
+          DB_USER=${{ secrets.DB_USER }}
+          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+          DB_PORT=5432
+          PORT=8080
+          SPRING_PROFILES_ACTIVE=prod
+          EOF
+
+          cat << 'EOF' > docker/docker-compose.override.yml
+          services:
+            backend:
+              environment:
+                DOCUMATCH_AI_ENABLED: "false"
+          EOF
+
+      - name: Build and start Postgres + Backend containers
+        run: |
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.override.yml up -d --build
+          docker image prune -f
