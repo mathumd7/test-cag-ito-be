@@ -27,6 +27,7 @@ jobs:
             backend:
               environment:
                 DOCUMATCH_AI_ENABLED: "false"
+                SPRING_JPA_HIBERNATE_DDL_AUTO: "update"
           EOF
 
       - name: Build and start Postgres + Backend containers
