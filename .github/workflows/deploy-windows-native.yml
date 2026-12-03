@@ -1,0 +1,61 @@
+name: Build and Deploy Native Windows Service
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: [self-hosted, Windows, X64]
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Compile JAR using Maven Wrapper
+        shell: powershell
+        run: |
+          .\mvnw.cmd clean package -DskipTests
+          $jar = Get-ChildItem -Path "${{ github.workspace }}\target\*.jar" | Where-Object { $_.Name -notlike "*-plain.jar" } | Select-Object -First 1
+          if (-not $jar) { throw "No executable JAR found in target/." }
+
+      - name: Stop Windows service
+        shell: powershell
+        run: |
+          if (Get-Service -Name "InvoiceManagementBE" -ErrorAction SilentlyContinue) {
+            Stop-Service -Name "InvoiceManagementBE" -Force
+          }
+
+      - name: Backup old JAR and deploy new artifacts
+        shell: powershell
+        env:
+          ENV_CONTENT: ${{ secrets.ENV_FILE }}
+        run: |
+          $prodDir = "C:\prod\invoice-management-be"
+          if (Test-Path "$prodDir\app.jar") {
+            Copy-Item "$prodDir\app.jar" "$prodDir\app.jar.bak" -Force
+          }
+
+          $jar = Get-ChildItem -Path "${{ github.workspace }}\target\*.jar" | Where-Object { $_.Name -notlike "*-plain.jar" } | Select-Object -First 1
+          Copy-Item -Path $jar.FullName -Destination "$prodDir\app.jar" -Force
+
+          Set-Content -Path "$prodDir\.env" -Value $ENV_CONTENT -Encoding UTF8
+
+          $envPairs = Get-Content "$prodDir\.env" | Where-Object { $_ -match '^\s*[^#][^=]+=' }
+          if ($envPairs) {
+            nssm set InvoiceManagementBE AppEnvironmentExtra $envPairs
+          }
+
+      - name: Start Windows service and verify
+        shell: powershell
+        run: |
+          Start-Service -Name "InvoiceManagementBE"
+          Start-Sleep -Seconds 8
+
+          $svc = Get-Service -Name "InvoiceManagementBE"
+          if ($svc.Status -ne "Running") {
+            Get-Content "C:\prod\invoice-management-be\logs\stderr.log" -Tail 30
+            exit 1
+          }
+          Write-Host "Deployment complete: InvoiceManagementBE is Running on port 8090."
